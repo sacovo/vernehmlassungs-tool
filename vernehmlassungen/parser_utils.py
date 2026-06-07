@@ -47,8 +47,8 @@ def parse_questionnaire_text(text_content):
     # Try to find title and dates
     duration_match = re.search(r'Anhörungsdauer\n(?:Die Anhörung dauert vom\s+)?([0-9.]+)\s+bis\s+([0-9.]+)', text_content)
     if duration_match:
-        metadata['start_date'] = duration_match.group(1)
-        metadata['end_date'] = duration_match.group(2)
+        metadata['start_date'] = duration_match.group(1).strip().rstrip('.')
+        metadata['end_date'] = duration_match.group(2).strip().rstrip('.')
         
     title_match = re.search(r'FRAGEBOGEN ZUR ANHÖRUNG\n([^\n]+)', text_content)
     if title_match:
