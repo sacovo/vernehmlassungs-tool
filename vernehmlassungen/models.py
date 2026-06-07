@@ -22,6 +22,10 @@ class User(AbstractUser):
         help_text="Wird von Admin freigeschaltet. Nur für feste Mitglieder relevant."
     )
 
+    @property
+    def is_admin(self):
+        return self.role == self.Roles.ADMIN or self.is_staff or self.is_superuser
+
     def __str__(self):
         return f"{self.get_full_name() or self.username} ({self.get_role_display()})"
 

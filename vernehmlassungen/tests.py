@@ -1,6 +1,10 @@
-from django.test import TestCase
+from django.test import TestCase, Client
 from pathlib import Path
+import json
+from django.contrib.auth import get_user_model
 from .parser_utils import convert_rtf_to_txt, parse_questionnaire_text
+
+User = get_user_model()
 
 class ParserTestCase(TestCase):
     def setUp(self):
@@ -61,3 +65,69 @@ class ParserTestCase(TestCase):
         self.assertEqual(len(questions), 3)
         self.assertIn('Abzüge für Energiespar- und Umweltschutzmassnahmen', questions[0]['question_text'])
         self.assertEqual(questions[0]['options'], ['völlig einverstanden', 'eher einverstanden', 'eher dagegen', 'völlig dagegen', 'keine Angabe'])
+
+
+class PermissionTestCase(TestCase):
+    def setUp(self):
+        self.client = Client()
+        self.guest_user = User.objects.create_user(
+            username='guest',
+            email='guest@example.com',
+            role=User.Roles.GUEST,
+            is_approved=True
+        )
+        self.admin_user = User.objects.create_user(
+            username='admin',
+            email='admin@example.com',
+            role=User.Roles.ADMIN,
+            is_approved=True
+        )
+        self.staff_user = User.objects.create_user(
+            username='staff',
+            email='staff@example.com',
+            role=User.Roles.GUEST,
+            is_staff=True,
+            is_approved=True
+        )
+        self.payload = {
+            "title": "Test Vernehmlassung",
+            "department": "Test Dept",
+            "start_date": "2026-06-01",
+            "end_date": "2026-06-30",
+            "groups": ["GL", "FRAKTION"]
+        }
+
+    def test_unauthenticated_cannot_create(self):
+        response = self.client.post(
+            '/api/vernehmlassungen/create',
+            data=json.dumps(self.payload),
+            content_type='application/json'
+        )
+        self.assertEqual(response.status_code, 401)
+
+    def test_guest_cannot_create(self):
+        self.client.force_login(self.guest_user)
+        response = self.client.post(
+            '/api/vernehmlassungen/create',
+            data=json.dumps(self.payload),
+            content_type='application/json'
+        )
+        self.assertEqual(response.status_code, 403)
+
+    def test_admin_can_create(self):
+        self.client.force_login(self.admin_user)
+        response = self.client.post(
+            '/api/vernehmlassungen/create',
+            data=json.dumps(self.payload),
+            content_type='application/json'
+        )
+        self.assertEqual(response.status_code, 200)
+
+    def test_staff_can_create(self):
+        self.client.force_login(self.staff_user)
+        response = self.client.post(
+            '/api/vernehmlassungen/create',
+            data=json.dumps(self.payload),
+            content_type='application/json'
+        )
+        self.assertEqual(response.status_code, 200)

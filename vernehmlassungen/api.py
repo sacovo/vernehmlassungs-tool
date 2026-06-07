@@ -218,7 +218,7 @@ def verify_magic_link(request, token: uuid.UUID):
         "email": user.email,
         "first_name": user.first_name,
         "last_name": user.last_name,
-        "role": user.role,
+        "role": "ADMIN" if user.is_admin else user.role,
         "is_approved": user.is_approved
     }
 
@@ -232,7 +232,7 @@ def get_current_user(request):
         "email": user.email,
         "first_name": user.first_name,
         "last_name": user.last_name,
-        "role": user.role,
+        "role": "ADMIN" if user.is_admin else user.role,
         "is_approved": user.is_approved
     }
 
@@ -246,7 +246,7 @@ def logout_user(request):
 @auth_router.get("/penholders", auth=session_auth, response=List[UserSchema])
 def list_penholders(request):
     user = request.auth
-    if user.role != User.Roles.ADMIN:
+    if not user.is_admin:
         return []
     # Get all users who can act as penholders (excluding guests)
     qs = User.objects.exclude(role=User.Roles.GUEST).order_by('first_name', 'last_name')
@@ -270,7 +270,7 @@ def list_vernehmlassungen(request):
     user = request.auth
     
     # Filter consultations based on user role and permissions
-    if user.role in [User.Roles.ADMIN, User.Roles.GL]:
+    if user.is_admin or user.role == User.Roles.GL:
         qs = Vernehmlassung.objects.all()
     elif user.role == User.Roles.PENHOLDER:
         # Penholders can see all, or those they are assigned to
@@ -309,7 +309,7 @@ def list_vernehmlassungen(request):
 @vernehmlassung_router.post("/create", auth=session_auth, response={200: VernehmlassungBriefSchema, 403: MessageSchema})
 def create_vernehmlassung(request, data: CreateVernehmlassungSchema):
     user = request.auth
-    if user.role != User.Roles.ADMIN:
+    if not user.is_admin:
         return 403, {"message": "Nur Administratoren können eine neue Vernehmlassung erstellen."}
         
     penholder = None
@@ -396,7 +396,7 @@ def get_vernehmlassung_details(request, id: int):
         "status": v.status,
         "report_summary": v.report_summary,
         "penholder_name": v.penholder.get_full_name() if v.penholder else None,
-        "is_penholder": v.penholder == user or user.role == User.Roles.ADMIN,
+        "is_penholder": v.penholder == user or user.is_admin,
         "final_response": v.final_response,
         "final_response_thanks": v.final_response_thanks,
         "questions": questions_list
@@ -409,7 +409,7 @@ def upload_questionnaire(request, id: int, file: UploadedFile = File(...)):
     v = get_object_or_404(Vernehmlassung, id=id)
     
     # Permission check: Only admin or assigned Penholder
-    if not (user.role == User.Roles.ADMIN or v.penholder == user):
+    if not (user.is_admin or v.penholder == user):
         return 403, {"message": "Keine Berechtigung zum Hochladen."}
         
     # Write uploaded file to a temporary file
@@ -481,8 +481,7 @@ def upload_base_members(request, id: int, file: UploadedFile = File(...)):
     user = request.auth
     v = get_object_or_404(Vernehmlassung, id=id)
     
-    # Permission check: Only admin
-    if user.role != User.Roles.ADMIN:
+    if not user.is_admin:
         return 403, {"message": "Nur Administratoren können ausgeloste Mitglieder hochladen."}
         
     try:
@@ -523,7 +522,7 @@ def update_report_summary(request, id: int, data: Dict[str, str]):
     v = get_object_or_404(Vernehmlassung, id=id)
     
     # Permission check: Only Penholder or Admin
-    if not (user.role == User.Roles.ADMIN or v.penholder == user):
+    if not (user.is_admin or v.penholder == user):
         return 403, {"message": "Keine Berechtigung."}
         
     v.report_summary = data.get('report_summary', '')
@@ -633,7 +632,7 @@ def answer_question(request, id: int, data: AnswerRequest):
     v = qa.question.vernehmlassung
     
     # Permission check: Only Penholder or Admin
-    if not (user.role == User.Roles.ADMIN or v.penholder == user):
+    if not (user.is_admin or v.penholder == user):
         return 403, {"message": "Keine Berechtigung zur Beantwortung."}
         
     qa.answer = data.answer.strip()
@@ -649,7 +648,7 @@ def toggle_question_hot(request, id: int):
     v = q.vernehmlassung
     
     # Permission check: Only Penholder or Admin
-    if not (user.role == User.Roles.ADMIN or v.penholder == user):
+    if not (user.is_admin or v.penholder == user):
         return 403, {"message": "Keine Berechtigung."}
         
     q.is_hot = not q.is_hot
@@ -665,7 +664,7 @@ def start_vernehmlassung(request, id: int):
     v = get_object_or_404(Vernehmlassung, id=id)
     
     # Permission check: Only Penholder or Admin
-    if not (user.role == User.Roles.ADMIN or v.penholder == user):
+    if not (user.is_admin or v.penholder == user):
         return 403, {"message": "Keine Berechtigung."}
         
     if v.status != Vernehmlassung.Statuses.IN_PREPARATION:
@@ -683,7 +682,7 @@ def finalize_vernehmlassung(request, id: int, data: FinalizeRequest):
     v = get_object_or_404(Vernehmlassung, id=id)
     
     # Permission check: Only Penholder or Admin
-    if not (user.role == User.Roles.ADMIN or v.penholder == user):
+    if not (user.is_admin or v.penholder == user):
         return 403, {"message": "Keine Berechtigung."}
         
     v.final_response = data.final_response.strip()
