@@ -651,9 +651,10 @@ def vote_on_question(request, id: int, data: VoteRequest):
     q = get_object_or_404(Question, id=id)
     v = q.vernehmlassung
     
-    # Check if vernehmlassung is ongoing
-    if v.status != Vernehmlassung.Statuses.ONGOING:
-        return 403, {"message": "Abstimmung ist zur Zeit nicht möglich (Vernehmlassung ist nicht laufend)."}
+    # Check if vernehmlassung is ongoing or if the user is the penholder/admin during preparation
+    is_authorized_prep = (v.status == Vernehmlassung.Statuses.IN_PREPARATION and (user.is_admin or v.penholder == user))
+    if v.status != Vernehmlassung.Statuses.ONGOING and not is_authorized_prep:
+        return 403, {"message": "Abstimmung ist zur Zeit nicht möglich."}
         
     selection = data.selection.strip()
     if selection not in q.options:
@@ -693,7 +694,9 @@ def add_comment(request, id: int, data: CommentRequest):
     q = get_object_or_404(Question, id=id)
     v = q.vernehmlassung
     
-    if v.status != Vernehmlassung.Statuses.ONGOING:
+    # Check if vernehmlassung is ongoing or if the user is the penholder/admin during preparation
+    is_authorized_prep = (v.status == Vernehmlassung.Statuses.IN_PREPARATION and (user.is_admin or v.penholder == user))
+    if v.status != Vernehmlassung.Statuses.ONGOING and not is_authorized_prep:
         return 403, {"message": "Kommentieren ist zur Zeit nicht möglich."}
         
     Comment.objects.create(

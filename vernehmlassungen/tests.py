@@ -182,3 +182,53 @@ class PermissionTestCase(TestCase):
         v.refresh_from_db()
         self.assertEqual(v.title, "New Title")
         self.assertEqual(set(v.groups.values_list('group_name', flat=True)), {"GL", "FA"})
+
+    def test_vote_and_comment_during_preparation(self):
+        from .models import Vernehmlassung, Question
+        v = Vernehmlassung.objects.create(
+            title="Prep Consultation",
+            status=Vernehmlassung.Statuses.IN_PREPARATION,
+            penholder=self.staff_user
+        )
+        q = Question.objects.create(
+            vernehmlassung=v,
+            header="Frage 1",
+            question_text="Text",
+            options=["ja", "nein"]
+        )
+
+        # Non-penholder guest tries to vote -> 403
+        self.client.force_login(self.guest_user)
+        response = self.client.post(
+            f'/api/vernehmlassungen/questions/{q.id}/vote',
+            data=json.dumps({"selection": "ja"}),
+            content_type='application/json'
+        )
+        self.assertEqual(response.status_code, 403)
+
+        # Penholder tries to vote -> 200
+        self.client.force_login(self.staff_user)
+        response = self.client.post(
+            f'/api/vernehmlassungen/questions/{q.id}/vote',
+            data=json.dumps({"selection": "ja"}),
+            content_type='application/json'
+        )
+        self.assertEqual(response.status_code, 200)
+
+        # Non-penholder guest tries to comment -> 403
+        self.client.force_login(self.guest_user)
+        response = self.client.post(
+            f'/api/vernehmlassungen/questions/{q.id}/comment',
+            data=json.dumps({"text": "My comment"}),
+            content_type='application/json'
+        )
+        self.assertEqual(response.status_code, 403)
+
+        # Penholder tries to comment -> 200
+        self.client.force_login(self.staff_user)
+        response = self.client.post(
+            f'/api/vernehmlassungen/questions/{q.id}/comment',
+            data=json.dumps({"text": "My comment"}),
+            content_type='application/json'
+        )
+        self.assertEqual(response.status_code, 200)

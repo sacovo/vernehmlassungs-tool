@@ -688,7 +688,7 @@ onMounted(() => {
                 <!-- TAB CONTENT 1: Voting and Live Statistics -->
                 <div v-if="activeTab[q.id] === 'vote'" class="tab-pane vote-pane flex flex-col gap-lg">
                   <!-- Vote casting area -->
-                  <div v-if="data.status === 'ONGOING'" class="voting-box flex flex-col gap-md">
+                  <div v-if="data.status === 'ONGOING' || (data.status === 'IN_PREPARATION' && data.is_penholder)" class="voting-box flex flex-col gap-md">
                     <h4>Ihre Stimme abgeben:</h4>
                     <div class="voting-options">
                       <button 
@@ -736,7 +736,7 @@ onMounted(() => {
                 <!-- TAB CONTENT 2: Comments (No threaded discussion allowed) -->
                 <div v-if="activeTab[q.id] === 'comments'" class="tab-pane comments-pane flex flex-col gap-lg">
                   <!-- Comment errichten -->
-                  <div v-if="data.status === 'ONGOING'" class="comment-input-box card flex align-center gap-md">
+                  <div v-if="data.status === 'ONGOING' || (data.status === 'IN_PREPARATION' && data.is_penholder)" class="comment-input-box card flex align-center gap-md">
                     <input 
                       type="text" 
                       v-model="newCommentText[q.id]" 
