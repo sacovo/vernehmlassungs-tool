@@ -19,6 +19,9 @@ from django.urls import path, re_path
 from django.shortcuts import render
 from vernehmlassungen.api import api
 
+from django.views.decorators.csrf import ensure_csrf_cookie
+
+@ensure_csrf_cookie
 def index_view(request, *args, **kwargs):
     return render(request, "index.html")
 
