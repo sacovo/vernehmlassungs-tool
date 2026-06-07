@@ -131,3 +131,54 @@ class PermissionTestCase(TestCase):
             content_type='application/json'
         )
         self.assertEqual(response.status_code, 200)
+
+    def test_create_from_rtf_unauthorized(self):
+        self.data_dir = Path(__file__).resolve().parent.parent / 'data'
+        self.client.force_login(self.guest_user)
+        with open(self.data_dir / 'Fragebogen__nur_zur_Inhaltserarbeitung.rtf', 'rb') as fp:
+            response = self.client.post(
+                '/api/vernehmlassungen/create-from-rtf',
+                {'file': fp}
+            )
+        self.assertEqual(response.status_code, 403)
+
+    def test_create_from_rtf_authorized(self):
+        self.data_dir = Path(__file__).resolve().parent.parent / 'data'
+        self.client.force_login(self.admin_user)
+        with open(self.data_dir / 'Fragebogen__nur_zur_Inhaltserarbeitung.rtf', 'rb') as fp:
+            response = self.client.post(
+                '/api/vernehmlassungen/create-from-rtf',
+                {'file': fp}
+            )
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertIn('Kantonale Gesundheits- und Sozialschulen', data['title'])
+        from .models import Vernehmlassung
+        v = Vernehmlassung.objects.get(id=data['id'])
+        self.assertEqual(v.title, data['title'])
+        self.assertEqual(v.questions.count(), 2)
+
+    def test_update_vernehmlassung_authorized(self):
+        from .models import Vernehmlassung
+        v = Vernehmlassung.objects.create(
+            title="Old Title",
+            department="Old Dept",
+            status=Vernehmlassung.Statuses.IN_PREPARATION
+        )
+        self.client.force_login(self.admin_user)
+        payload = {
+            "title": "New Title",
+            "department": "New Dept",
+            "start_date": "2026-07-01",
+            "end_date": "2026-07-31",
+            "groups": ["GL", "FA"]
+        }
+        response = self.client.put(
+            f'/api/vernehmlassungen/{v.id}',
+            data=json.dumps(payload),
+            content_type='application/json'
+        )
+        self.assertEqual(response.status_code, 200)
+        v.refresh_from_db()
+        self.assertEqual(v.title, "New Title")
+        self.assertEqual(set(v.groups.values_list('group_name', flat=True)), {"GL", "FA"})

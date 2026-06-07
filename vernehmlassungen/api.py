@@ -1,6 +1,9 @@
 import csv
 import io
+import os
+import tempfile
 import uuid
+from pathlib import Path
 from datetime import timedelta
 from typing import List, Dict, Any, Optional
 from django.shortcuts import get_object_or_404
@@ -105,9 +108,11 @@ class VernehmlassungDetailSchema(Schema):
     status: str
     report_summary: str
     penholder_name: Optional[str] = None
+    penholder_id: Optional[int] = None
     is_penholder: bool
     final_response: str
     final_response_thanks: str
+    groups: List[str]
     questions: List[QuestionSchema]
 
 class VoteRequest(Schema):
@@ -349,6 +354,113 @@ def create_vernehmlassung(request, data: CreateVernehmlassungSchema):
     }
 
 
+@vernehmlassung_router.post("/create-from-rtf", auth=session_auth, response={200: VernehmlassungBriefSchema, 400: MessageSchema, 403: MessageSchema})
+def create_vernehmlassung_from_rtf(request, file: UploadedFile = File(...)):
+    user = request.auth
+    if not user.is_admin:
+        return 403, {"message": "Nur Administratoren können eine neue Vernehmlassung aus einer Datei erstellen."}
+        
+    suffix = Path(file.name).suffix
+    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as temp_file:
+        for chunk in file.chunks():
+            temp_file.write(chunk)
+        temp_file_path = temp_file.name
+        
+    try:
+        txt_content = convert_rtf_to_txt(temp_file_path)
+        metadata, parsed_questions = parse_questionnaire_text(txt_content)
+        
+        title = metadata.get('title') or file.name.replace(suffix, '').replace('_', ' ')
+        department = metadata.get('department') or ""
+        
+        def parse_date(date_str):
+            if not date_str:
+                return None
+            date_str = date_str.strip().rstrip('.')
+            for fmt in ('%d.%m.%Y', '%d.%m.%y'):
+                try:
+                    return timezone.datetime.strptime(date_str, fmt).date()
+                except ValueError:
+                    continue
+            return None
+            
+        start_date = parse_date(metadata.get('start_date'))
+        end_date = parse_date(metadata.get('end_date'))
+        
+        with transaction.atomic():
+            v = Vernehmlassung.objects.create(
+                title=title,
+                department=department,
+                start_date=start_date,
+                end_date=end_date,
+                status=Vernehmlassung.Statuses.IN_PREPARATION
+            )
+            for g_name in ['GL', 'FRAKTION', 'FA']:
+                VernehmlassungGroup.objects.create(vernehmlassung=v, group_name=g_name)
+                
+            for q in parsed_questions:
+                Question.objects.create(
+                    vernehmlassung=v,
+                    header=q['header'],
+                    question_text=q['question_text'],
+                    context=q['context'],
+                    options=q['options'],
+                    order=q['order']
+                )
+                
+        return 200, {
+            "id": v.id,
+            "title": v.title,
+            "department": v.department,
+            "start_date": v.start_date.strftime('%Y-%m-%d') if v.start_date else None,
+            "end_date": v.end_date.strftime('%Y-%m-%d') if v.end_date else None,
+            "status": v.status,
+            "penholder_name": "Kein Penholder"
+        }
+    except Exception as e:
+        return 400, {"message": f"Fehler beim Parsen der RTF-Datei: {str(e)}"}
+    finally:
+        if os.path.exists(temp_file_path):
+            os.remove(temp_file_path)
+
+
+@vernehmlassung_router.put("/{id}", auth=session_auth, response={200: MessageSchema, 400: MessageSchema, 403: MessageSchema})
+def update_vernehmlassung(request, id: int, data: CreateVernehmlassungSchema):
+    user = request.auth
+    v = get_object_or_404(Vernehmlassung, id=id)
+    
+    if not (user.is_admin or v.penholder == user):
+        return 403, {"message": "Keine Berechtigung."}
+        
+    penholder = None
+    if data.penholder_id:
+        penholder = get_object_or_404(User, id=data.penholder_id)
+        
+    def parse_date(date_str):
+        if not date_str:
+            return None
+        try:
+            return timezone.datetime.strptime(date_str, "%Y-%m-%d").date()
+        except ValueError:
+            return None
+
+    with transaction.atomic():
+        v.title = data.title
+        v.department = data.department
+        v.start_date = parse_date(data.start_date)
+        v.end_date = parse_date(data.end_date)
+        v.penholder = penholder
+        v.save()
+        
+        # Recreate groups
+        v.groups.all().delete()
+        for g_name in data.groups:
+            if g_name in VernehmlassungGroup.GroupNames.values:
+                VernehmlassungGroup.objects.create(vernehmlassung=v, group_name=g_name)
+                
+    return 200, {"message": "Vernehmlassung erfolgreich aktualisiert."}
+
+
 @vernehmlassung_router.get("/{id}", auth=session_auth, response=VernehmlassungDetailSchema)
 def get_vernehmlassung_details(request, id: int):
     user = request.auth
@@ -396,9 +508,11 @@ def get_vernehmlassung_details(request, id: int):
         "status": v.status,
         "report_summary": v.report_summary,
         "penholder_name": v.penholder.get_full_name() if v.penholder else None,
+        "penholder_id": v.penholder_id,
         "is_penholder": v.penholder == user or user.is_admin,
         "final_response": v.final_response,
         "final_response_thanks": v.final_response_thanks,
+        "groups": list(v.groups.values_list('group_name', flat=True)),
         "questions": questions_list
     }
 

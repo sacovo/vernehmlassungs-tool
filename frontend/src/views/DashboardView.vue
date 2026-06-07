@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { store } from '../store'
 import { Plus, FileText, Calendar, User, FolderPlus, Loader2, Info } from '@lucide/vue'
 
@@ -20,6 +21,7 @@ interface Penholder {
   role: string
 }
 
+const router = useRouter()
 const list = ref<Vernehmlassung[]>([])
 const penholders = ref<Penholder[]>([])
 const isLoading = ref(true)
@@ -33,6 +35,40 @@ const newStartDate = ref('')
 const newEndDate = ref('')
 const selectedPenholderId = ref<number | ''>('')
 const selectedGroups = ref<string[]>(['GL', 'FRAKTION', 'FA'])
+const rtfInput = ref<HTMLInputElement | null>(null)
+
+const handleRtfCreate = async (event: Event) => {
+  const target = event.target as HTMLInputElement
+  const file = target.files?.[0]
+  if (!file) return
+  
+  isSubmitting.value = true
+  const formData = new FormData()
+  formData.append('file', file)
+  
+  try {
+    const response = await fetch('/api/vernehmlassungen/create-from-rtf', {
+      method: 'POST',
+      body: formData
+    })
+    
+    if (response.ok) {
+      const created = await response.json()
+      showCreateForm.value = false
+      router.push(`/vernehmlassung/${created.id}`)
+    } else {
+      const data = await response.json()
+      alert(data.message || 'Import fehlgeschlagen.')
+    }
+  } catch (e) {
+    alert('Netzwerkfehler beim Importieren der RTF-Datei.')
+  } finally {
+    isSubmitting.value = false
+    if (rtfInput.value) {
+      rtfInput.value.value = ''
+    }
+  }
+}
 
 const fetchList = async () => {
   isLoading.value = true
@@ -152,6 +188,26 @@ onMounted(() => {
         <div class="form-header flex align-center gap-md">
           <FolderPlus class="header-icon" />
           <h2>Neue Vernehmlassung erfassen</h2>
+        </div>
+
+        <div class="rtf-upload-container card flex flex-col gap-md" style="background: var(--bg-card); margin-bottom: 24px; border: 2px dashed var(--border); padding: 24px;">
+          <h3 style="margin-top: 0;">Aus Fragebogen (.rtf) erstellen (Empfohlen)</h3>
+          <p class="text-sm text-secondary" style="margin-bottom: 12px;">
+            Laden Sie den Fragebogen vom Kanton im RTF-Format hoch. Das System liest alle Fragen und Metadaten (Titel, Fristen, Departement) automatisch aus. Danach können Sie die Zuweisungen vornehmen.
+          </p>
+          <div class="flex gap-md align-center">
+            <input type="file" ref="rtfInput" accept=".rtf" @change="handleRtfCreate" style="display: none;" />
+            <button type="button" @click="rtfInput?.click()" class="btn btn-secondary" :disabled="isSubmitting">
+              <span>RTF-Datei hochladen...</span>
+            </button>
+            <span v-if="isSubmitting" class="text-sm text-muted">Verarbeite RTF-Datei...</span>
+          </div>
+        </div>
+
+        <div class="text-center text-muted text-sm flex align-center justify-center gap-md" style="margin-bottom: 24px;">
+          <hr style="flex-grow: 1; border: 0; border-top: 1px solid var(--border);" />
+          <span>ODER MANUELL ERSTELLEN</span>
+          <hr style="flex-grow: 1; border: 0; border-top: 1px solid var(--border);" />
         </div>
         
         <form @submit.prevent="handleCreate" class="create-form">

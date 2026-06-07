@@ -28,9 +28,11 @@ interface DetailData {
   status: string
   report_summary: string
   penholder_name: string | null
+  penholder_id: number | null
   is_penholder: boolean
   final_response: string
   final_response_thanks: string
+  groups: string[]
   questions: Question[]
 }
 
@@ -49,6 +51,13 @@ interface AskedQuestion {
   answer: string
   created_at: string
   answered_at: string | null
+}
+
+interface Penholder {
+  id: number
+  first_name: string
+  last_name: string
+  role: string
 }
 
 const route = useRoute()
@@ -74,6 +83,29 @@ const isFinalizing = ref(false)
 const finalResponseText = ref('')
 const finalResponseThanksText = ref('')
 
+// Meta editing states
+const isEditingMeta = ref(false)
+const editTitle = ref('')
+const editDepartment = ref('')
+const editStartDate = ref('')
+const editEndDate = ref('')
+const editPenholderId = ref<number | ''>('')
+const editGroups = ref<string[]>([])
+const penholders = ref<Penholder[]>([])
+const isSavingMeta = ref(false)
+
+const fetchPenholders = async () => {
+  if (store.user?.role !== 'ADMIN') return
+  try {
+    const response = await fetch('/api/auth/penholders')
+    if (response.ok) {
+      penholders.value = await response.json()
+    }
+  } catch (e) {
+    console.error("Failed to fetch penholders list:", e)
+  }
+}
+
 // File uploads
 const rtfFile = ref<File | null>(null)
 const csvFile = ref<File | null>(null)
@@ -90,6 +122,14 @@ const fetchData = async () => {
         finalResponseText.value = data.value.final_response
         finalResponseThanksText.value = data.value.final_response_thanks
         
+        // Populate edit meta fields
+        editTitle.value = data.value.title
+        editDepartment.value = data.value.department || ''
+        editStartDate.value = data.value.start_date || ''
+        editEndDate.value = data.value.end_date || ''
+        editPenholderId.value = data.value.penholder_id || ''
+        editGroups.value = data.value.groups || []
+        
         // Initialize active tabs and accordions
         data.value.questions.forEach(q => {
           if (!activeTab.value[q.id]) {
@@ -104,6 +144,38 @@ const fetchData = async () => {
     console.error("Failed to fetch details:", e)
   } finally {
     isLoading.value = false
+  }
+}
+
+const handleSaveMeta = async () => {
+  if (!editTitle.value) return
+  isSavingMeta.value = true
+  try {
+    const response = await fetch(`/api/vernehmlassungen/${id.value}`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        title: editTitle.value,
+        department: editDepartment.value,
+        start_date: editStartDate.value || null,
+        end_date: editEndDate.value || null,
+        penholder_id: editPenholderId.value || null,
+        groups: editGroups.value
+      })
+    })
+    if (response.ok) {
+      isEditingMeta.value = false
+      await fetchData()
+    } else {
+      const err = await response.json()
+      alert(err.message || 'Speichern fehlgeschlagen.')
+    }
+  } catch (e) {
+    alert('Netzwerkfehler beim Speichern der Metadaten.')
+  } finally {
+    isSavingMeta.value = false
   }
 }
 
@@ -361,6 +433,7 @@ const getTotalVotes = (stats: Record<string, number>) => {
 
 onMounted(() => {
   fetchData()
+  fetchPenholders()
 })
 </script>
 
@@ -391,10 +464,18 @@ onMounted(() => {
         </div>
       </div>
 
-      <div class="header-status flex flex-col align-center">
+      <div class="header-status flex flex-col align-center gap-sm">
         <span class="badge" :class="data.status === 'ONGOING' ? 'badge-ongoing' : data.status === 'COMPLETED' ? 'badge-completed' : 'badge-prep'">
           {{ data.status === 'ONGOING' ? 'Laufend' : data.status === 'COMPLETED' ? 'Abgeschlossen' : 'In Vorbereitung' }}
         </span>
+        <button 
+          v-if="data.is_penholder && data.status === 'IN_PREPARATION'"
+          @click="isEditingMeta = true"
+          class="btn btn-secondary btn-sm"
+          style="margin-top: 8px;"
+        >
+          Metadaten bearbeiten
+        </button>
       </div>
     </header>
 
@@ -758,6 +839,86 @@ onMounted(() => {
           </div>
         </div>
       </main>
+    </div>
+
+    <!-- Edit Meta Modal -->
+    <div v-if="isEditingMeta" class="modal-overlay flex align-center justify-center">
+      <div class="modal-card card flex flex-col gap-lg" style="width: 600px; max-width: 95%; padding: 32px;">
+        <h2 style="margin-top: 0; display: flex; align-items: center; gap: 8px;">
+          <span>Metadaten bearbeiten</span>
+        </h2>
+
+        <form @submit.prevent="handleSaveMeta" class="create-form flex flex-col gap-md">
+          <div class="form-grid" style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px; text-align: left;">
+            <div class="input-group span-2" style="grid-column: span 2; display: flex; flex-direction: column; gap: 6px;">
+              <label for="edit_title" style="font-weight: 600; font-size: 0.85rem; color: var(--text-secondary); text-transform: uppercase;">Titel der Vernehmlassung*</label>
+              <input type="text" id="edit_title" v-model="editTitle" required style="width: 100%;" />
+            </div>
+
+            <div class="input-group span-2" style="grid-column: span 2; display: flex; flex-direction: column; gap: 6px;">
+              <label for="edit_dept" style="font-weight: 600; font-size: 0.85rem; color: var(--text-secondary); text-transform: uppercase;">Departement</label>
+              <input type="text" id="edit_dept" v-model="editDepartment" style="width: 100%;" />
+            </div>
+
+            <div class="input-group" style="display: flex; flex-direction: column; gap: 6px;" v-if="store.user?.role === 'ADMIN'">
+              <label for="edit_penholder" style="font-weight: 600; font-size: 0.85rem; color: var(--text-secondary); text-transform: uppercase;">Penholder zuweisen</label>
+              <select id="edit_penholder" v-model="editPenholderId" style="width: 100%;">
+                <option value="">-- Kein Penholder zugewiesen --</option>
+                <option v-for="p in penholders" :key="p.id" :value="p.id">
+                  {{ p.first_name }} {{ p.last_name }} ({{ p.role }})
+                </option>
+              </select>
+            </div>
+
+            <div class="input-group" style="display: flex; flex-direction: column; gap: 6px;" v-else>
+              <label style="font-weight: 600; font-size: 0.85rem; color: var(--text-secondary); text-transform: uppercase;">Penholder</label>
+              <input type="text" :value="data.penholder_name || 'Kein Penholder'" disabled style="width: 100%;" />
+            </div>
+
+            <div class="input-group" style="display: flex; flex-direction: column; gap: 6px;">
+              <label for="edit_start" style="font-weight: 600; font-size: 0.85rem; color: var(--text-secondary); text-transform: uppercase;">Start-Datum</label>
+              <input type="date" id="edit_start" v-model="editStartDate" style="width: 100%;" />
+            </div>
+
+            <div class="input-group" style="display: flex; flex-direction: column; gap: 6px;">
+              <label for="edit_end" style="font-weight: 600; font-size: 0.85rem; color: var(--text-secondary); text-transform: uppercase;">End-Datum</label>
+              <input type="date" id="edit_end" v-model="editEndDate" style="width: 100%;" />
+            </div>
+
+            <div class="input-group span-2" style="grid-column: span 2; display: flex; flex-direction: column; gap: 6px;" v-if="store.user?.role === 'ADMIN'">
+              <label style="font-weight: 600; font-size: 0.85rem; color: var(--text-secondary); text-transform: uppercase;">Freigabe für Gruppen</label>
+              <div class="checkbox-group card" style="display: flex; gap: 20px; flex-wrap: wrap; padding: 12px 16px; background: var(--bg-input); box-shadow: none; border: 1px solid var(--border); margin-bottom: 0;">
+                <label class="checkbox-label" style="display: flex; align-items: center; gap: 6px; cursor: pointer; color: var(--text-primary); margin: 0; font-weight: 500;">
+                  <input type="checkbox" value="GL" v-model="editGroups" />
+                  <span>GL</span>
+                </label>
+                <label class="checkbox-label" style="display: flex; align-items: center; gap: 6px; cursor: pointer; color: var(--text-primary); margin: 0; font-weight: 500;">
+                  <input type="checkbox" value="FRAKTION" v-model="editGroups" />
+                  <span>Fraktion</span>
+                </label>
+                <label class="checkbox-label" style="display: flex; align-items: center; gap: 6px; cursor: pointer; color: var(--text-primary); margin: 0; font-weight: 500;">
+                  <input type="checkbox" value="FA" v-model="editGroups" />
+                  <span>FA</span>
+                </label>
+                <label class="checkbox-label" style="display: flex; align-items: center; gap: 6px; cursor: pointer; color: var(--text-primary); margin: 0; font-weight: 500;">
+                  <input type="checkbox" value="BASE" v-model="editGroups" />
+                  <span>Basis</span>
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <div class="form-actions flex justify-between align-center" style="border-top: 1px solid var(--border); padding-top: 20px; margin-top: 20px; display: flex; justify-content: space-between;">
+            <button type="button" @click="isEditingMeta = false" class="btn btn-secondary">
+              Abbrechen
+            </button>
+            <button type="submit" class="btn btn-primary" :disabled="isSavingMeta">
+              <span v-if="isSavingMeta">Speichere...</span>
+              <span v-else>Speichern</span>
+            </button>
+          </div>
+        </form>
+      </div>
     </div>
   </div>
 
@@ -1165,5 +1326,29 @@ onMounted(() => {
 
 @keyframes spin {
   to { transform: rotate(360deg); }
+}
+
+.modal-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100vw;
+  height: 100vh;
+  background: rgba(10, 12, 16, 0.85);
+  backdrop-filter: blur(8px);
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.modal-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.4);
+  max-height: 90vh;
+  overflow-y: auto;
 }
 </style>
