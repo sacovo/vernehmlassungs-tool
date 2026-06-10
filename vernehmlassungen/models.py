@@ -6,7 +6,6 @@ from django.utils import timezone
 class User(AbstractUser):
     class Roles(models.TextChoices):
         ADMIN = 'ADMIN', 'Administrator'
-        PENHOLDER = 'PENHOLDER', 'Penholder'
         GL = 'GL', 'Geschäftsleitung'
         FRAKTION = 'FRAKTION', 'Fraktionsmitglied'
         FA = 'FA', 'Fachausschuss-Mitglied'
@@ -108,6 +107,15 @@ class Question(models.Model):
     is_hot = models.BooleanField(default=False, help_text="Kritische Frage")
     options = models.JSONField(default=list, help_text="Liste der Antwortoptionen")
     order = models.IntegerField(default=0)
+    final_answer = models.CharField(
+        max_length=255,
+        blank=True,
+        help_text="Beschlossene Antwort der Fraktion zu dieser Frage"
+    )
+    final_comment = models.TextField(
+        blank=True,
+        help_text="Offizieller Kommentar/Begründung der Fraktion zu dieser Frage"
+    )
 
     class Meta:
         ordering = ['order', 'id']

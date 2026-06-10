@@ -17,34 +17,7 @@
   --color-disagree-e: hsl(28, 80%, 52%);
   --color-disagree-v: hsl(356, 75%, 50%);
   
-  /* Dark Theme variables as default */
-  --bg-app: hsl(var(--hue-slate), 33%, 8%);
-  --bg-card: hsla(var(--hue-slate), 30%, 12%, 0.7);
-  --bg-card-hover: hsla(var(--hue-slate), 30%, 16%, 0.85);
-  --bg-input: hsl(var(--hue-slate), 30%, 10%);
-  --border: hsla(var(--hue-slate), 20%, 25%, 0.4);
-  --border-focus: hsla(var(--hue-swiss), 70%, 55%, 0.6);
-  
-  --text-primary: hsl(var(--hue-slate), 25%, 95%);
-  --text-secondary: hsl(var(--hue-slate), 15%, 75%);
-  --text-muted: hsl(var(--hue-slate), 10%, 55%);
-  
-  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.3);
-  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.4);
-  --shadow-lg: 0 16px 48px rgba(0, 0, 0, 0.5);
-  
-  /* Layout */
-  --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
-  --font-title: 'Outfit', system-ui, -apple-system, sans-serif;
-  --radius-sm: 8px;
-  --radius-md: 14px;
-  --radius-lg: 24px;
-  
-  color-scheme: dark;
-}
-
-/* Light Theme overrides (if users prefer light backgrounds later) */
-.light-theme {
+  /* Light Theme variables as default */
   --bg-app: hsl(var(--hue-slate), 20%, 97%);
   --bg-card: hsla(0, 0%, 100%, 0.8);
   --bg-card-hover: hsla(0, 0%, 100%, 0.95);
@@ -60,7 +33,34 @@
   --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.08);
   --shadow-lg: 0 16px 48px rgba(15, 23, 42, 0.12);
   
+  /* Layout */
+  --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
+  --font-title: 'Outfit', system-ui, -apple-system, sans-serif;
+  --radius-sm: 8px;
+  --radius-md: 14px;
+  --radius-lg: 24px;
+  
   color-scheme: light;
+}
+
+/* Dark Theme overrides (if users prefer dark backgrounds later) */
+.dark-theme {
+  --bg-app: hsl(var(--hue-slate), 33%, 8%);
+  --bg-card: hsla(var(--hue-slate), 30%, 12%, 0.7);
+  --bg-card-hover: hsla(var(--hue-slate), 30%, 16%, 0.85);
+  --bg-input: hsl(var(--hue-slate), 30%, 10%);
+  --border: hsla(var(--hue-slate), 20%, 25%, 0.4);
+  --border-focus: hsla(var(--hue-swiss), 70%, 55%, 0.6);
+  
+  --text-primary: hsl(var(--hue-slate), 25%, 95%);
+  --text-secondary: hsl(var(--hue-slate), 15%, 75%);
+  --text-muted: hsl(var(--hue-slate), 10%, 55%);
+  
+  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.4);
+  --shadow-lg: 0 16px 48px rgba(0, 0, 0, 0.5);
+  
+  color-scheme: dark;
 }
 
 /* Base Styles & Resets */
@@ -68,7 +68,6 @@
   box-sizing: border-box;
   margin: 0;
   padding: 0;
-  transition: background-color 0.25s ease, border-color 0.25s ease, color 0.25s ease;
 }
 
 body {
@@ -134,13 +133,10 @@ p {
   border-radius: var(--radius-md);
   padding: 24px;
   box-shadow: var(--shadow-md);
-  transition: transform 0.3s cubic-bezier(0.25, 0.8, 0.25, 1), 
-              box-shadow 0.3s cubic-bezier(0.25, 0.8, 0.25, 1),
-              background-color 0.2s ease;
+  transition: box-shadow 0.15s ease, background-color 0.15s ease;
 }
 
 .card-hover:hover {
-  transform: translateY(-2px);
   box-shadow: var(--shadow-lg);
   background: var(--bg-card-hover);
 }
@@ -190,22 +186,17 @@ label {
   outline: none;
   text-decoration: none;
   white-space: nowrap;
-  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
 .btn-primary {
   background-color: var(--primary);
   color: #ffffff;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
 .btn-primary:hover {
   background-color: var(--primary-hover);
-  transform: translateY(-1px);
-  box-shadow: 0 4px 12px var(--primary-glow);
-}
-
-.btn-primary:active {
-  transform: translateY(1px);
 }
 
 .btn-secondary {
@@ -263,17 +254,6 @@ label {
   color: hsl(30, 80%, 50%);
 }
 
-/* Animations */
-@keyframes pulse-glow {
-  0%, 100% {
-    box-shadow: 0 0 0 0px hsla(var(--hue-swiss), 75%, 50%, 0.4);
-  }
-  50% {
-    box-shadow: 0 0 0 8px hsla(var(--hue-swiss), 75%, 50%, 0);
-  }
-}
-
 .pulse-hot {
-  animation: pulse-glow 2s infinite;
-  border-color: var(--primary) !important;
+  border-left: 4px solid var(--primary) !important;
 }

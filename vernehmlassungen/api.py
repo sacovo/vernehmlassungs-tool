@@ -83,6 +83,10 @@ class QuestionSchema(Schema):
     order: int
     user_vote: Optional[str] = None
     vote_stats: Dict[str, int]
+    vote_breakdown: Optional[Dict[str, Dict[str, int]]] = None
+    final_answer: str = ""
+    final_comment: str = ""
+
 
 class CommentSchema(Schema):
     id: int
@@ -127,9 +131,17 @@ class AskRequest(Schema):
 class AnswerRequest(Schema):
     answer: str
 
+class ReportSummarySchema(Schema):
+    report_summary: Optional[str] = ""
+
+class QuestionFinalizeSchema(Schema):
+    question_id: int
+    final_answer: str
+    final_comment: str = ""
+
 class FinalizeRequest(Schema):
-    final_response: str
-    final_response_thanks: str
+    questions: List[QuestionFinalizeSchema]
+    final_response_thanks: Optional[str] = ""
 
 class CreateVernehmlassungSchema(Schema):
     title: str
@@ -268,6 +280,52 @@ def list_penholders(request):
         })
     return result
 
+
+class CreateUserSchema(Schema):
+    email: str
+    first_name: str
+    last_name: str
+    role: str
+
+@auth_router.post("/users/create", auth=session_auth, response={200: UserSchema, 400: MessageSchema, 403: MessageSchema})
+def create_permanent_user(request, data: CreateUserSchema):
+    user = request.auth
+    if not user.is_admin:
+        return 403, {"message": "Nur Administratoren können neue Benutzer anlegen."}
+        
+    email = data.email.strip().lower()
+    if not email:
+        return 400, {"message": "E-Mail-Adresse ist erforderlich."}
+        
+    if User.objects.filter(email=email).exists():
+        return 400, {"message": "Ein Benutzer mit dieser E-Mail-Adresse existiert bereits."}
+        
+    role = data.role.strip()
+    if role not in [User.Roles.ADMIN, User.Roles.GL, User.Roles.FRAKTION, User.Roles.FA]:
+        return 400, {"message": "Ungültige Rolle für einen permanenten Benutzer."}
+        
+    try:
+        new_user = User.objects.create_user(
+            username=email,
+            email=email,
+            first_name=data.first_name.strip(),
+            last_name=data.last_name.strip(),
+            role=role,
+            is_approved=True
+        )
+        return 200, {
+            "id": new_user.id,
+            "username": new_user.username,
+            "email": new_user.email,
+            "first_name": new_user.first_name,
+            "last_name": new_user.last_name,
+            "role": new_user.role,
+            "is_approved": new_user.is_approved
+        }
+    except Exception as e:
+        return 400, {"message": f"Fehler beim Erstellen des Benutzers: {str(e)}"}
+
+
 # --- VERNEHMLASSUNG ENDPOINTS ---
 
 @vernehmlassung_router.get("", auth=session_auth, response=List[VernehmlassungBriefSchema])
@@ -277,24 +335,25 @@ def list_vernehmlassungen(request):
     # Filter consultations based on user role and permissions
     if user.is_admin or user.role == User.Roles.GL:
         qs = Vernehmlassung.objects.all()
-    elif user.role == User.Roles.PENHOLDER:
-        # Penholders can see all, or those they are assigned to
-        qs = Vernehmlassung.objects.all()
     else:
-        # FA, FRAKTION or GUEST
+        # FA, FRAKTION or GUEST (assigned Penholders also get full access to their Vernehmlassung)
         allowed_ids = []
+        
+        # 1. Assigned penholder gets access
+        penholder_assigned_ids = list(Vernehmlassung.objects.filter(penholder=user).values_list('id', flat=True))
+        allowed_ids.extend(penholder_assigned_ids)
+        
+        # 2. Group permissions
         if user.role in [User.Roles.FA, User.Roles.FRAKTION]:
-            # Map user roles to group names
             group_name = VernehmlassungGroup.GroupNames.FA if user.role == User.Roles.FA else VernehmlassungGroup.GroupNames.FRAKTION
-            allowed_ids = list(VernehmlassungGroup.objects.filter(group_name=group_name).values_list('vernehmlassung_id', flat=True))
-            # Also if they belong to GL/FA/FRAKTION, they might also be in GL group
-            if user.role == User.Roles.GL:
-                allowed_ids += list(VernehmlassungGroup.objects.filter(group_name=VernehmlassungGroup.GroupNames.GL).values_list('vernehmlassung_id', flat=True))
-        
-        # Guest members are linked directly per vernehmlassung
+            group_allowed_ids = list(VernehmlassungGroup.objects.filter(group_name=group_name).values_list('vernehmlassung_id', flat=True))
+            allowed_ids.extend(group_allowed_ids)
+            
+        # 3. Direct base member invitation
         guest_vernehmlassungen = list(RandomBaseMember.objects.filter(email=user.email).values_list('vernehmlassung_id', flat=True))
-        allowed_ids = list(set(allowed_ids + guest_vernehmlassungen))
+        allowed_ids.extend(guest_vernehmlassungen)
         
+        allowed_ids = list(set(allowed_ids))
         qs = Vernehmlassung.objects.filter(id__in=allowed_ids)
         
     result = []
@@ -487,6 +546,16 @@ def get_vernehmlassung_details(request, id: int):
             else:
                 stats[sel] = item['count']
                 
+        # Get detailed vote breakdown by role
+        breakdown_query = Vote.objects.filter(question=q).values('selection', 'user__role').annotate(count=Count('id'))
+        breakdown = {opt: {r: 0 for r in User.Roles.values} for opt in q.options}
+        for item in breakdown_query:
+            sel = item['selection']
+            role = item['user__role']
+            count = item['count']
+            if sel in breakdown:
+                breakdown[sel][role] = count
+
         questions_list.append({
             "id": q.id,
             "header": q.header,
@@ -496,7 +565,10 @@ def get_vernehmlassung_details(request, id: int):
             "options": q.options,
             "order": q.order,
             "user_vote": user_vote_sel,
-            "vote_stats": stats
+            "vote_stats": stats,
+            "vote_breakdown": breakdown,
+            "final_answer": q.final_answer,
+            "final_comment": q.final_comment
         })
         
     return {
@@ -631,7 +703,7 @@ def upload_base_members(request, id: int, file: UploadedFile = File(...)):
 
 
 @vernehmlassung_router.put("/{id}/report", auth=session_auth, response={200: MessageSchema, 403: MessageSchema})
-def update_report_summary(request, id: int, data: Dict[str, str]):
+def update_report_summary(request, id: int, data: ReportSummarySchema):
     user = request.auth
     v = get_object_or_404(Vernehmlassung, id=id)
     
@@ -639,7 +711,7 @@ def update_report_summary(request, id: int, data: Dict[str, str]):
     if not (user.is_admin or v.penholder == user):
         return 403, {"message": "Keine Berechtigung."}
         
-    v.report_summary = data.get('report_summary', '')
+    v.report_summary = data.report_summary
     v.save()
     return 200, {"message": "Bericht erfolgreich aktualisiert."}
 
@@ -793,7 +865,7 @@ def start_vernehmlassung(request, id: int):
     return 200, {"message": "Vernehmlassung erfolgreich gestartet."}
 
 
-@vernehmlassung_router.post("/{id}/finalize", auth=session_auth, response={200: MessageSchema, 403: MessageSchema})
+@vernehmlassung_router.post("/{id}/finalize", auth=session_auth, response={200: MessageSchema, 400: MessageSchema, 403: MessageSchema})
 def finalize_vernehmlassung(request, id: int, data: FinalizeRequest):
     user = request.auth
     v = get_object_or_404(Vernehmlassung, id=id)
@@ -802,11 +874,21 @@ def finalize_vernehmlassung(request, id: int, data: FinalizeRequest):
     if not (user.is_admin or v.penholder == user):
         return 403, {"message": "Keine Berechtigung."}
         
-    v.final_response = data.final_response.strip()
-    v.final_response_thanks = data.final_response_thanks.strip()
-    v.status = Vernehmlassung.Statuses.COMPLETED
-    v.save()
+    q_ids = set(v.questions.values_list('id', flat=True))
     
+    with transaction.atomic():
+        for q_data in data.questions:
+            if q_data.question_id not in q_ids:
+                return 400, {"message": f"Ungültige Frage-ID: {q_data.question_id}"}
+            q = Question.objects.get(id=q_data.question_id)
+            q.final_answer = q_data.final_answer.strip()
+            q.final_comment = q_data.final_comment.strip()
+            q.save()
+            
+        v.final_response_thanks = (data.final_response_thanks or "").strip()
+        v.status = Vernehmlassung.Statuses.COMPLETED
+        v.save()
+        
     return 200, {"message": "Vernehmlassung erfolgreich abgeschlossen."}
 
 # Register Routers

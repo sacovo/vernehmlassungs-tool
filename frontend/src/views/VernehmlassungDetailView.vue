@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { store } from '../store'
+import { marked } from 'marked'
 import { 
   ArrowLeft, Calendar, User, FileText, Upload, Flame, 
   HelpCircle, Send, CheckCircle2, ChevronDown, ChevronUp, Loader2
@@ -17,6 +18,9 @@ interface Question {
   order: number
   user_vote: string | null
   vote_stats: Record<string, number>
+  vote_breakdown: Record<string, Record<string, number>>
+  final_answer: string
+  final_comment: string
 }
 
 interface DetailData {
@@ -79,9 +83,48 @@ const answerText = ref<Record<number, string>>({})
 // Admin/Penholder edit states
 const isEditingReport = ref(false)
 const editedReport = ref('')
+const isReportExpanded = ref(false)
+const editorRef = ref<HTMLDivElement | null>(null)
+
+const startEditingReport = () => {
+  if (data.value) {
+    editedReport.value = data.value.report_summary || ''
+  }
+  isEditingReport.value = true
+  isReportExpanded.value = true
+  nextTick(() => {
+    if (editorRef.value) {
+      editorRef.value.innerHTML = editedReport.value
+    }
+  })
+}
+
+const onEditorInput = (e: Event) => {
+  const target = e.target as HTMLDivElement
+  editedReport.value = target.innerHTML
+}
+
+const execCmd = (command: string, value: string = '') => {
+  document.execCommand(command, false, value)
+  if (editorRef.value) {
+    editedReport.value = editorRef.value.innerHTML
+  }
+}
+
+const createLink = () => {
+  const url = prompt('URL eingeben:')
+  if (url) {
+    let formattedUrl = url
+    if (!/^https?:\/\//i.test(url)) {
+      formattedUrl = 'http://' + url
+    }
+    execCmd('createLink', formattedUrl)
+  }
+}
 const isFinalizing = ref(false)
-const finalResponseText = ref('')
 const finalResponseThanksText = ref('')
+const finalAnswers = ref<Record<number, string>>({})
+const finalComments = ref<Record<number, string>>({})
 
 // Meta editing states
 const isEditingMeta = ref(false)
@@ -119,7 +162,6 @@ const fetchData = async () => {
       data.value = await response.json()
       if (data.value) {
         editedReport.value = data.value.report_summary
-        finalResponseText.value = data.value.final_response
         finalResponseThanksText.value = data.value.final_response_thanks
         
         // Populate edit meta fields
@@ -134,6 +176,19 @@ const fetchData = async () => {
         data.value.questions.forEach(q => {
           if (!activeTab.value[q.id]) {
             activeTab.value[q.id] = 'vote'
+          }
+          if (finalAnswers.value[q.id] === undefined) {
+            finalAnswers.value[q.id] = q.final_answer || ''
+          }
+          if (finalComments.value[q.id] === undefined) {
+            finalComments.value[q.id] = q.final_comment || ''
+          }
+          
+          // Automatically open hot questions on page load
+          if (q.is_hot && openQuestions.value[q.id] === undefined) {
+            openQuestions.value[q.id] = true
+            fetchComments(q.id)
+            fetchAskedQuestions(q.id)
           }
         })
       }
@@ -308,6 +363,15 @@ const saveReport = async () => {
   }
 }
 
+const renderMarkdown = (text: string) => {
+  try {
+    return marked.parse(text) as string
+  } catch (e) {
+    console.error("Failed to parse markdown:", e)
+    return text
+  }
+}
+
 const toggleHotQuestion = async (qId: number) => {
   try {
     const response = await fetch(`/api/vernehmlassungen/questions/${qId}/toggle-hot`, {
@@ -340,23 +404,35 @@ const startConsultation = async () => {
 }
 
 const finalizeConsultation = async () => {
-  if (!finalResponseText.value) {
-    alert('Bitte tragen Sie die offizielle Abschluss-Antwort ein.')
-    return
+  if (!data.value) return
+  for (const q of data.value.questions) {
+    if (!finalAnswers.value[q.id]) {
+      alert(`Bitte wählen Sie eine beschlossene Antwort für ${q.header}.`)
+      return
+    }
   }
   
   try {
+    const payloadQuestions = data.value.questions.map(q => ({
+      question_id: q.id,
+      final_answer: finalAnswers.value[q.id],
+      final_comment: finalComments.value[q.id] || ''
+    }))
+    
     const response = await fetch(`/api/vernehmlassungen/${id.value}/finalize`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        final_response: finalResponseText.value,
+        questions: payloadQuestions,
         final_response_thanks: finalResponseThanksText.value
       })
     })
     if (response.ok) {
       isFinalizing.value = false
       await fetchData()
+    } else {
+      const err = await response.json()
+      alert(err.message || 'Abschluss fehlgeschlagen.')
     }
   } catch (e) {
     alert('Abschluss fehlgeschlagen.')
@@ -421,6 +497,17 @@ const uploadCsv = async () => {
   }
 }
 
+const downloadCsvTemplate = () => {
+  const csvContent = "data:text/csv;charset=utf-8,email,first_name,last_name\nhans.muster@example.ch,Hans,Muster\nanna.meier@example.ch,Anna,Meier\npeter.keller@example.ch,Peter,Keller\n";
+  const encodedUri = encodeURI(csvContent);
+  const link = document.createElement("a");
+  link.setAttribute("href", encodedUri);
+  link.setAttribute("download", "drawn_base_members_template.csv");
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+}
+
 // Stats helper
 const getVotePercentage = (count: number, total: number) => {
   if (total === 0) return 0
@@ -429,6 +516,11 @@ const getVotePercentage = (count: number, total: number) => {
 
 const getTotalVotes = (stats: Record<string, number>) => {
   return Object.values(stats).reduce((a, b) => a + b, 0)
+}
+
+const hasBreakdownVotes = (rolesObj: Record<string, number>) => {
+  if (!rolesObj) return false
+  return Object.values(rolesObj).some(val => val > 0)
 }
 
 onMounted(() => {
@@ -469,7 +561,7 @@ onMounted(() => {
           {{ data.status === 'ONGOING' ? 'Laufend' : data.status === 'COMPLETED' ? 'Abgeschlossen' : 'In Vorbereitung' }}
         </span>
         <button 
-          v-if="data.is_penholder && data.status === 'IN_PREPARATION'"
+          v-if="data.is_penholder"
           @click="isEditingMeta = true"
           class="btn btn-secondary btn-sm"
           style="margin-top: 8px;"
@@ -483,52 +575,19 @@ onMounted(() => {
     <div class="content-grid">
       <!-- Left Column: Report & Admin actions -->
       <aside class="left-column flex flex-col gap-lg">
-        <!-- 1-Page Report Card -->
-        <section class="card report-card">
-          <div class="card-section-header flex justify-between align-center">
-            <h2 class="flex align-center gap-md">
-              <FileText class="section-icon" />
-              <span>Bericht des Penholders</span>
-            </h2>
-            <button 
-              v-if="data.is_penholder && data.status === 'IN_PREPARATION' && !isEditingReport"
-              @click="isEditingReport = true" 
-              class="btn btn-secondary btn-sm"
-            >
-              Bearbeiten
-            </button>
-          </div>
-
-          <div v-if="!isEditingReport" class="report-content">
-            <p v-if="data.report_summary" class="summary-text">{{ data.report_summary }}</p>
-            <p v-else class="summary-empty">Noch kein Bericht vom Penholder erfasst.</p>
-          </div>
-          
-          <div v-else class="report-edit flex flex-col gap-md">
-            <textarea 
-              v-model="editedReport" 
-              rows="15" 
-              placeholder="Fügen Sie hier den maximal 1-seitigen Bericht ein..."
-            ></textarea>
-            <div class="flex gap-md justify-between">
-              <button @click="isEditingReport = false" class="btn btn-secondary btn-sm">Abbrechen</button>
-              <button @click="saveReport" class="btn btn-primary btn-sm">Speichern</button>
-            </div>
-          </div>
-        </section>
+        <!-- Penholder report is now at the top of the main area -->
 
         <!-- Finalized results if Completed -->
-        <section v-if="data.status === 'COMPLETED'" class="card final-card pulse-completed">
-          <h2 class="flex align-center gap-md">
+        <section v-if="data.status === 'COMPLETED'" class="card final-card pulse-completed text-left">
+          <h2 class="flex align-center gap-md" style="font-size: 1.25rem;">
             <CheckCircle2 class="section-icon success-icon" />
-            <span>Offizielles Resultat</span>
+            <span>Vernehmlassung Abgeschlossen</span>
           </h2>
           <div class="final-content flex flex-col gap-md">
-            <div class="response-box card">
-              <h4>Beschlossene Antwort der Fraktion:</h4>
-              <p>{{ data.final_response }}</p>
-            </div>
-            <div v-if="data.final_response_thanks" class="thanks-box">
+            <p style="font-size: 0.95rem; line-height: 1.5;">
+              Die Konsultation wurde erfolgreich abgeschlossen. Die beschlossenen Antworten und Begründungen der Fraktion finden Sie direkt bei den jeweiligen Fragen.
+            </p>
+            <div v-if="data.final_response_thanks" class="thanks-box card" style="background: var(--bg-input); padding: 14px; box-shadow: none; border-color: var(--border);">
               <p><em>{{ data.final_response_thanks }}</em></p>
             </div>
           </div>
@@ -554,13 +613,27 @@ onMounted(() => {
 
           <div v-if="isFinalizing" class="finalize-form flex flex-col gap-md card">
             <h3>Konsultationsbeschluss erfassen</h3>
-            <div class="input-group">
-              <label for="final_response">Beschlossene Antwort der Fraktion</label>
-              <textarea id="final_response" v-model="finalResponseText" rows="6" required></textarea>
+            
+            <div v-for="q in data.questions" :key="'finalize-' + q.id" class="finalize-question-item card" style="padding: 16px; background: var(--bg-input); box-shadow: none; border: 1px solid var(--border);">
+              <h4 style="margin-bottom: 8px; color: var(--primary);">{{ q.header }}: {{ q.question_text }}</h4>
+              
+              <div class="input-group" style="margin-bottom: 12px;">
+                <label :for="'final_ans_' + q.id" style="font-weight: 600; font-size: 0.85rem; color: var(--text-secondary);">Beschlossene Antwort*</label>
+                <select :id="'final_ans_' + q.id" v-model="finalAnswers[q.id]" required style="width: 100%;">
+                  <option value="" disabled>-- Bitte Antwort wählen --</option>
+                  <option v-for="opt in q.options" :key="opt" :value="opt">{{ opt }}</option>
+                </select>
+              </div>
+              
+              <div class="input-group">
+                <label :for="'final_comm_' + q.id" style="font-weight: 600; font-size: 0.85rem; color: var(--text-secondary);">Kommentar/Begründung</label>
+                <textarea :id="'final_comm_' + q.id" v-model="finalComments[q.id]" rows="3" placeholder="Begründung der Fraktion..."></textarea>
+              </div>
             </div>
+
             <div class="input-group">
-              <label for="final_thanks">Danksagung an Beteiligte</label>
-              <textarea id="final_thanks" v-model="finalResponseThanksText" rows="3"></textarea>
+              <label for="final_thanks">Danksagung an Beteiligte (Optional)</label>
+              <textarea id="final_thanks" v-model="finalResponseThanksText" rows="3" placeholder="Vielen Dank für Ihre Teilnahme..."></textarea>
             </div>
             <div class="flex gap-md justify-between">
               <button @click="isFinalizing = false" class="btn btn-secondary btn-sm">Abbrechen</button>
@@ -570,7 +643,7 @@ onMounted(() => {
 
           <!-- Upload elements (In Preparation status) -->
           <div v-if="data.status === 'IN_PREPARATION'" class="upload-sections flex flex-col gap-md">
-            <div class="upload-box card">
+            <div v-if="data.questions.length === 0" class="upload-box card">
               <h4>Fragebogen importieren (RTF)</h4>
               <div class="flex gap-md align-center">
                 <input type="file" accept=".rtf" @change="onRtfSelected" />
@@ -586,7 +659,12 @@ onMounted(() => {
             </div>
 
             <div v-if="store.user?.role === 'ADMIN'" class="upload-box card">
-              <h4>Drawn Base Members importieren (CSV)</h4>
+              <div class="flex justify-between align-center" style="margin-bottom: 8px; flex-wrap: wrap; gap: 8px;">
+                <h4 style="margin: 0;">Drawn Base Members importieren (CSV)</h4>
+                <button @click="downloadCsvTemplate" class="btn btn-secondary btn-sm" style="font-size: 0.75rem; padding: 4px 8px; height: auto;">
+                  Template herunterladen
+                </button>
+              </div>
               <div class="flex gap-md align-center">
                 <input type="file" accept=".csv" @change="onCsvSelected" />
                 <button 
@@ -605,6 +683,63 @@ onMounted(() => {
 
       <!-- Right Column: Interactive Question List Accordions -->
       <main class="right-column flex flex-col gap-md">
+        <!-- Collapsible Penholder Report -->
+        <section class="card report-card flex flex-col gap-md" style="margin-bottom: 24px; text-align: left;">
+          <div class="flex justify-between align-center" style="cursor: pointer;" @click="isReportExpanded = !isReportExpanded">
+            <h3 class="flex align-center gap-md" style="margin: 0; display: flex; align-items: center; font-size: 1.25rem;">
+              <FileText class="section-icon" style="width: 20px; height: 20px; color: var(--primary); margin-right: 8px;" />
+              <span>Bericht des Penholders</span>
+            </h3>
+            
+            <div class="flex align-center gap-md" @click.stop>
+              <button 
+                v-if="data.is_penholder && !isEditingReport"
+                @click="startEditingReport" 
+                class="btn btn-secondary btn-sm"
+                style="padding: 4px 10px; font-size: 0.8rem;"
+              >
+                Bearbeiten
+              </button>
+              <span class="toggle-icon" style="cursor: pointer;" @click="isReportExpanded = !isReportExpanded">
+                <ChevronUp v-if="isReportExpanded" />
+                <ChevronDown v-else />
+              </span>
+            </div>
+          </div>
+
+          <div v-if="isReportExpanded" class="report-expanded-content" style="border-top: 1px solid var(--border); padding-top: 16px;">
+            <div v-if="!isEditingReport" class="report-content markdown-body">
+              <div v-if="data.report_summary" v-html="renderMarkdown(data.report_summary)" class="rendered-markdown"></div>
+              <p v-else class="summary-empty" style="font-style: italic; color: var(--text-muted);">Noch kein Bericht vom Penholder erfasst.</p>
+            </div>
+            
+            <div v-else class="report-edit flex flex-col gap-md">
+              <div class="wysiwyg-editor">
+                <div class="wysiwyg-toolbar">
+                  <button type="button" class="wysiwyg-btn" @mousedown.prevent="execCmd('bold')" title="Fett" style="font-weight: bold;">B</button>
+                  <button type="button" class="wysiwyg-btn" @mousedown.prevent="execCmd('italic')" title="Kursiv" style="font-style: italic;">I</button>
+                  <button type="button" class="wysiwyg-btn" @mousedown.prevent="execCmd('formatBlock', '<h3>')" title="Überschrift H3" style="font-weight: bold;">H3</button>
+                  <button type="button" class="wysiwyg-btn" @mousedown.prevent="execCmd('formatBlock', '<p>')" title="Normaler Text">P</button>
+                  <span class="wysiwyg-divider"></span>
+                  <button type="button" class="wysiwyg-btn" @mousedown.prevent="createLink" title="Link einfügen" style="text-decoration: underline;">Link</button>
+                  <button type="button" class="wysiwyg-btn" @mousedown.prevent="execCmd('unlink')" title="Link entfernen">Unlink</button>
+                </div>
+                <div
+                  ref="editorRef"
+                  class="wysiwyg-content"
+                  contenteditable="true"
+                  @input="onEditorInput"
+                  placeholder="Schreiben Sie hier den Bericht..."
+                ></div>
+              </div>
+              <div class="flex gap-md justify-between" style="margin-top: 12px; display: flex; justify-content: space-between;">
+                <button @click="isEditingReport = false" class="btn btn-secondary btn-sm">Abbrechen</button>
+                <button @click="saveReport" class="btn btn-primary btn-sm">Speichern</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
         <h2>Fragen der Vernehmlassung</h2>
         
         <div v-if="data.questions.length === 0" class="empty-questions card text-center">
@@ -620,11 +755,14 @@ onMounted(() => {
           >
             <!-- Accordion Header -->
             <div class="accordion-trigger flex justify-between align-center" @click="toggleAccordion(q.id)">
-              <div class="flex align-center gap-md">
+              <div class="flex align-center gap-md flex-wrap">
                 <span class="q-header">{{ q.header }}</span>
                 <span v-if="q.is_hot" class="hot-badge badge flex align-center gap-sm">
                   <Flame class="hot-icon" />
                   <span>Heisse Frage</span>
+                </span>
+                <span v-if="data.status === 'COMPLETED' && q.final_answer" class="badge" style="background: hsla(142, 60%, 45%, 0.1); color: var(--color-agree-e); border: 1px solid hsla(142, 60%, 45%, 0.2); font-size: 0.8rem; font-weight: 600;">
+                  Entscheid: {{ q.final_answer }}
                 </span>
               </div>
               
@@ -656,6 +794,19 @@ onMounted(() => {
                 <div class="question-details">
                   <h3 class="expanded-question-text">{{ q.question_text }}</h3>
                   <p v-if="q.context" class="context-text">{{ q.context }}</p>
+                </div>
+
+                <!-- Official Result for this question (if Completed) -->
+                <div v-if="data.status === 'COMPLETED' && q.final_answer" class="official-result-box card" style="background: hsla(142, 60%, 45%, 0.05); border-color: hsla(142, 60%, 45%, 0.2); padding: 16px; margin-top: 12px; border-left: 4px solid var(--color-agree-e); box-shadow: none;">
+                  <div class="flex align-center gap-md" style="margin-bottom: 8px;">
+                    <CheckCircle2 class="success-icon" style="width: 18px; height: 18px;" />
+                    <h4 style="margin: 0; color: var(--color-agree-e); font-size: 0.95rem;">Beschlossene Antwort der Fraktion:</h4>
+                  </div>
+                  <p style="font-weight: 700; font-size: 1.1rem; margin-bottom: 8px; color: var(--text-primary);">{{ q.final_answer }}</p>
+                  <div v-if="q.final_comment" class="official-comment" style="font-size: 0.9rem; color: var(--text-secondary); border-top: 1px solid var(--border); padding-top: 8px;">
+                    <strong>Offizieller Kommentar:</strong>
+                    <p style="margin-top: 4px; white-space: pre-line;">{{ q.final_comment }}</p>
+                  </div>
                 </div>
 
                 <!-- Interaction Tabs -->
@@ -712,7 +863,7 @@ onMounted(() => {
                     </div>
                     
                     <div v-else class="stats-bars-list flex flex-col gap-md">
-                      <div v-for="opt in q.options" :key="opt" class="stat-bar-item">
+                      <div v-for="opt in q.options" :key="opt" class="stat-bar-item" style="margin-bottom: 12px;">
                         <div class="stat-info flex justify-between">
                           <span class="stat-label">{{ opt }}</span>
                           <span class="stat-value">
@@ -724,6 +875,28 @@ onMounted(() => {
                             class="progress-fill" 
                             :style="{ width: getVotePercentage(q.vote_stats[opt] || 0, getTotalVotes(q.vote_stats)) + '%' }"
                           ></div>
+                        </div>
+                        <!-- Breakdown of roles -->
+                        <div v-if="q.vote_breakdown && q.vote_breakdown[opt]" class="vote-breakdown-details">
+                          <span class="breakdown-title">Stimmen von:</span>
+                          <span class="breakdown-pill role-fraktion" v-if="q.vote_breakdown[opt]['FRAKTION'] > 0">
+                            Fraktion: {{ q.vote_breakdown[opt]['FRAKTION'] }}
+                          </span>
+                          <span class="breakdown-pill role-fa" v-if="q.vote_breakdown[opt]['FA'] > 0">
+                            Fachausschuss: {{ q.vote_breakdown[opt]['FA'] }}
+                          </span>
+                          <span class="breakdown-pill role-guest" v-if="q.vote_breakdown[opt]['GUEST'] > 0">
+                            Basis: {{ q.vote_breakdown[opt]['GUEST'] }}
+                          </span>
+                          <span class="breakdown-pill role-gl" v-if="q.vote_breakdown[opt]['GL'] > 0">
+                            GL: {{ q.vote_breakdown[opt]['GL'] }}
+                          </span>
+                          <span class="breakdown-pill role-admin" v-if="q.vote_breakdown[opt]['ADMIN'] > 0">
+                            Admin: {{ q.vote_breakdown[opt]['ADMIN'] }}
+                          </span>
+                          <span class="text-muted" style="font-style: italic;" v-if="!hasBreakdownVotes(q.vote_breakdown[opt])">
+                            keine
+                          </span>
                         </div>
                       </div>
                       <div class="total-votes text-right text-muted">
@@ -987,14 +1160,14 @@ onMounted(() => {
 /* Content Grid */
 .content-grid {
   display: grid;
-  grid-template-columns: 380px 1fr;
+  grid-template-columns: 380px minmax(0, 1fr);
   gap: 32px;
   align-items: start;
 }
 
 @media (max-width: 1024px) {
   .content-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -1350,5 +1523,168 @@ onMounted(() => {
   box-shadow: 0 20px 40px rgba(0, 0, 0, 0.4);
   max-height: 90vh;
   overflow-y: auto;
+}
+
+.rendered-markdown :deep(p) {
+  margin-bottom: 12px;
+  line-height: 1.6;
+}
+.rendered-markdown :deep(ul), .rendered-markdown :deep(ol) {
+  margin-bottom: 12px;
+  padding-left: 20px;
+}
+.rendered-markdown :deep(li) {
+  margin-bottom: 4px;
+  line-height: 1.5;
+}
+.rendered-markdown :deep(h1), .rendered-markdown :deep(h2), .rendered-markdown :deep(h3), .rendered-markdown :deep(h4) {
+  margin-top: 16px;
+  margin-bottom: 8px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+/* WYSIWYG Editor Styles */
+.wysiwyg-editor {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-input);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  transition: border-color 0.15s ease;
+}
+
+.wysiwyg-editor:focus-within {
+  border-color: var(--border-focus);
+  outline: none;
+}
+
+.wysiwyg-toolbar {
+  background-color: var(--bg-app);
+  border-bottom: 1px solid var(--border);
+  padding: 6px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+
+.wysiwyg-btn {
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 0.85rem;
+  padding: 6px 12px;
+  border-radius: 4px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  height: 32px;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.wysiwyg-btn:hover {
+  background-color: var(--border);
+}
+
+.wysiwyg-btn:active {
+  background-color: var(--border-focus);
+}
+
+.wysiwyg-divider {
+  width: 1px;
+  height: 20px;
+  background-color: var(--border);
+  margin: 0 4px;
+  display: inline-block;
+}
+
+.wysiwyg-content {
+  min-height: 250px;
+  padding: 16px;
+  font-size: 0.95rem;
+  line-height: 1.6;
+  outline: none;
+  overflow-y: auto;
+  color: var(--text-primary);
+  text-align: left;
+}
+
+.wysiwyg-content:empty::before {
+  content: attr(placeholder);
+  color: var(--text-muted);
+  font-style: italic;
+  pointer-events: none;
+}
+
+.wysiwyg-content :deep(p) {
+  margin-bottom: 12px;
+}
+.wysiwyg-content :deep(h3) {
+  margin-top: 16px;
+  margin-bottom: 8px;
+  font-size: 1.15rem;
+}
+.wysiwyg-content :deep(a) {
+  color: var(--primary);
+  text-decoration: underline;
+}
+
+/* Vote Breakdown Styles */
+.vote-breakdown-details {
+  margin-top: 6px;
+  font-size: 0.78rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.breakdown-title {
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.breakdown-pill {
+  padding: 2px 8px;
+  border-radius: 12px;
+  font-weight: 500;
+  background-color: var(--bg-app);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+}
+
+.breakdown-pill.role-fraktion {
+  border-color: hsla(220, 50%, 50%, 0.3);
+  background: hsla(220, 50%, 50%, 0.05);
+  color: hsl(220, 50%, 45%);
+}
+
+.breakdown-pill.role-fa {
+  border-color: hsla(280, 50%, 50%, 0.3);
+  background: hsla(280, 50%, 50%, 0.05);
+  color: hsl(280, 50%, 45%);
+}
+
+.breakdown-pill.role-guest {
+  border-color: hsla(140, 50%, 50%, 0.3);
+  background: hsla(140, 50%, 50%, 0.05);
+  color: hsl(140, 50%, 40%);
+}
+
+.breakdown-pill.role-gl {
+  border-color: hsla(356, 50%, 50%, 0.3);
+  background: hsla(356, 50%, 50%, 0.05);
+  color: hsl(356, 50%, 45%);
+}
+
+.breakdown-pill.role-admin {
+  border-color: hsla(0, 0%, 50%, 0.3);
+  background: hsla(0, 0%, 50%, 0.05);
+  color: hsl(0, 0%, 45%);
 }
 </style>

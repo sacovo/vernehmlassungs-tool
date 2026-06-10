@@ -19,6 +19,7 @@ interface Penholder {
   first_name: string
   last_name: string
   role: string
+  email: string
 }
 
 const router = useRouter()
@@ -29,6 +30,7 @@ const isSubmitting = ref(false)
 
 // Form states
 const showCreateForm = ref(false)
+const showUserManagement = ref(false)
 const newTitle = ref('')
 const newDepartment = ref('')
 const newStartDate = ref('')
@@ -36,6 +38,13 @@ const newEndDate = ref('')
 const selectedPenholderId = ref<number | ''>('')
 const selectedGroups = ref<string[]>(['GL', 'FRAKTION', 'FA'])
 const rtfInput = ref<HTMLInputElement | null>(null)
+
+// New user states
+const newUsrEmail = ref('')
+const newUsrFirstName = ref('')
+const newUsrLastName = ref('')
+const newUsrRole = ref('FRAKTION')
+const isCreatingUser = ref(false)
 
 const handleRtfCreate = async (event: Event) => {
   const target = event.target as HTMLInputElement
@@ -139,6 +148,38 @@ const handleCreate = async () => {
   }
 }
 
+const handleCreateUser = async () => {
+  if (!newUsrEmail.value) return
+  isCreatingUser.value = true
+  try {
+    const response = await fetch('/api/auth/users/create', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: newUsrEmail.value,
+        first_name: newUsrFirstName.value,
+        last_name: newUsrLastName.value,
+        role: newUsrRole.value
+      })
+    })
+    if (response.ok) {
+      newUsrEmail.value = ''
+      newUsrFirstName.value = ''
+      newUsrLastName.value = ''
+      newUsrRole.value = 'FRAKTION'
+      alert('Benutzer erfolgreich angelegt.')
+      await fetchPenholders()
+    } else {
+      const err = await response.json()
+      alert(err.message || 'Fehler beim Anlegen des Benutzers.')
+    }
+  } catch (e) {
+    alert('Netzwerkfehler beim Anlegen des Benutzers.')
+  } finally {
+    isCreatingUser.value = false
+  }
+}
+
 const getStatusLabel = (status: string) => {
   switch(status) {
     case 'IN_PREPARATION': return 'In Vorbereitung'
@@ -168,18 +209,27 @@ onMounted(() => {
     <!-- Welcome Panel -->
     <section class="welcome-section flex justify-between align-center">
       <div>
-        <h1>Meine Vernehmlassungen</h1>
-        <p>Übersicht über alle freigegebenen Vernehmlassungen und Anhörungen.</p>
+        <h1>{{ showUserManagement ? 'Benutzerverwaltung' : 'Meine Vernehmlassungen' }}</h1>
+        <p v-if="!showUserManagement">Übersicht über alle freigegebenen Vernehmlassungen und Anhörungen.</p>
+        <p v-else>Verwalten Sie die permanenten Benutzer (Mitglieder der Fraktion, GL, Fachausschüsse, Penholder) und legen Sie neue an.</p>
       </div>
       
-      <button 
-        v-if="store.user?.role === 'ADMIN'" 
-        @click="showCreateForm = !showCreateForm" 
-        class="btn btn-primary"
-      >
-        <Plus class="btn-icon" />
-        <span>Vernehmlassung erfassen</span>
-      </button>
+      <div v-if="store.user?.role === 'ADMIN'" class="flex gap-md">
+        <button 
+          @click="showUserManagement = !showUserManagement; showCreateForm = false;" 
+          class="btn btn-secondary"
+        >
+          <span>{{ showUserManagement ? 'Zu Vernehmlassungen' : 'Benutzer verwalten' }}</span>
+        </button>
+        <button 
+          v-if="!showUserManagement"
+          @click="showCreateForm = !showCreateForm" 
+          class="btn btn-primary"
+        >
+          <Plus class="btn-icon" />
+          <span>Vernehmlassung erfassen</span>
+        </button>
+      </div>
     </section>
 
     <!-- Create Vernehmlassung Form Modal/Panel -->
@@ -279,7 +329,7 @@ onMounted(() => {
     </transition>
 
     <!-- Main List View -->
-    <div class="list-section">
+    <div v-if="!showUserManagement" class="list-section">
       <div v-if="isLoading" class="loading-state text-center">
         <Loader2 class="spinner-icon" />
         <p>Lade Vernehmlassungen...</p>
@@ -328,6 +378,78 @@ onMounted(() => {
           </div>
         </div>
       </div>
+    </div>
+
+    <!-- User Management Section -->
+    <div v-if="showUserManagement && store.user?.role === 'ADMIN'" class="user-management-section flex flex-col gap-lg text-left" style="margin-top: 16px;">
+      <!-- Create User Card -->
+      <section class="card">
+        <h3 style="margin-bottom: 16px;">Neuen permanenten Benutzer anlegen</h3>
+        <form @submit.prevent="handleCreateUser" class="create-form">
+          <div class="form-grid">
+            <div class="input-group">
+              <label for="usr_email">E-Mail-Adresse*</label>
+              <input type="email" id="usr_email" v-model="newUsrEmail" required placeholder="name@domain.ch" style="width: 100%;" />
+            </div>
+
+            <div class="input-group">
+              <label for="usr_role">Rolle*</label>
+              <select id="usr_role" v-model="newUsrRole" required style="width: 100%;">
+                <option value="FRAKTION">Fraktionsmitglied</option>
+                <option value="GL">Geschäftsleitung (GL)</option>
+                <option value="FA">Fachausschuss-Mitglied (FA)</option>
+                <option value="ADMIN">Administrator</option>
+              </select>
+            </div>
+
+            <div class="input-group">
+              <label for="usr_firstname">Vorname</label>
+              <input type="text" id="usr_firstname" v-model="newUsrFirstName" placeholder="z.B. Hans" style="width: 100%;" />
+            </div>
+
+            <div class="input-group">
+              <label for="usr_lastname">Nachname</label>
+              <input type="text" id="usr_lastname" v-model="newUsrLastName" placeholder="z.B. Muster" style="width: 100%;" />
+            </div>
+          </div>
+
+          <div class="form-actions flex justify-end" style="border-top: 1px solid var(--border); padding-top: 20px; margin-top: 20px; display: flex; justify-content: flex-end;">
+            <button type="submit" class="btn btn-primary" :disabled="isCreatingUser">
+              <span v-if="isCreatingUser">Erstelle...</span>
+              <span v-else>Benutzer anlegen</span>
+            </button>
+          </div>
+        </form>
+      </section>
+
+      <!-- Users List Card -->
+      <section class="card">
+        <h3>Registrierte permanente Benutzer</h3>
+        <div class="table-container" style="overflow-x: auto; margin-top: 16px;">
+          <table style="width: 100%; border-collapse: collapse; text-align: left;">
+            <thead>
+              <tr style="border-bottom: 2px solid var(--border);">
+                <th style="padding: 12px 8px; font-weight: 600;">Name</th>
+                <th style="padding: 12px 8px; font-weight: 600;">E-Mail</th>
+                <th style="padding: 12px 8px; font-weight: 600;">Rolle</th>
+                <th style="padding: 12px 8px; font-weight: 600;">Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="p in penholders" :key="p.id" style="border-bottom: 1px solid var(--border);">
+                <td style="padding: 12px 8px; font-weight: 500;">{{ p.first_name }} {{ p.last_name || '--' }}</td>
+                <td style="padding: 12px 8px; color: var(--text-secondary);">{{ p.email || '--' }}</td>
+                <td style="padding: 12px 8px;">
+                  <span class="role-badge" style="font-size: 0.75rem; padding: 2px 6px; background: var(--border); border-radius: 4px; color: var(--text-secondary); text-transform: uppercase; font-weight: 700;">{{ p.role }}</span>
+                </td>
+                <td style="padding: 12px 8px;">
+                  <span class="badge badge-completed" style="font-size: 0.75rem; padding: 2px 8px;">Aktiv</span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
     </div>
   </div>
 </template>
@@ -512,12 +634,11 @@ onMounted(() => {
   to { transform: rotate(360deg); }
 }
 
-/* Slide Transition */
+/* Fade Transition */
 .slide-enter-active, .slide-leave-active {
-  transition: all 0.3s ease-out;
+  transition: opacity 0.15s ease;
 }
 .slide-enter-from, .slide-leave-to {
   opacity: 0;
-  transform: translateY(-20px);
 }
 </style>

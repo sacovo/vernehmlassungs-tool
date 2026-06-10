@@ -49,7 +49,7 @@ class VernehmlassungGroupInline(TabularInline):
 class QuestionInline(TabularInline):
     model = Question
     extra = 0
-    fields = ('header', 'question_text', 'is_hot', 'options', 'order')
+    fields = ('header', 'question_text', 'is_hot', 'options', 'order', 'final_answer', 'final_comment')
 
 
 class RandomBaseMemberInline(TabularInline):
@@ -69,7 +69,7 @@ class VernehmlassungAdmin(ModelAdmin):
 
 @admin.register(Question)
 class QuestionAdmin(ModelAdmin):
-    list_display = ('header', 'vernehmlassung', 'question_text', 'is_hot', 'order')
+    list_display = ('header', 'vernehmlassung', 'question_text', 'is_hot', 'order', 'final_answer')
     list_filter = ('vernehmlassung', 'is_hot')
     search_fields = ('header', 'question_text', 'context')
     ordering = ('vernehmlassung', 'order', 'id')

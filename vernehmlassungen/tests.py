@@ -223,7 +223,6 @@ class PermissionTestCase(TestCase):
             content_type='application/json'
         )
         self.assertEqual(response.status_code, 403)
-
         # Penholder tries to comment -> 200
         self.client.force_login(self.staff_user)
         response = self.client.post(
@@ -232,3 +231,165 @@ class PermissionTestCase(TestCase):
             content_type='application/json'
         )
         self.assertEqual(response.status_code, 200)
+
+
+    def test_finalize_vernehmlassung(self):
+        from .models import Vernehmlassung, Question
+        v = Vernehmlassung.objects.create(
+            title="Finalize Consultation",
+            status=Vernehmlassung.Statuses.ONGOING,
+            penholder=self.staff_user
+        )
+        q1 = Question.objects.create(
+            vernehmlassung=v,
+            header="Frage 1",
+            question_text="Text 1",
+            options=["ja", "nein"],
+            order=1
+        )
+        q2 = Question.objects.create(
+            vernehmlassung=v,
+            header="Frage 2",
+            question_text="Text 2",
+            options=["A", "B"],
+            order=2
+        )
+
+        # Non-penholder tries to finalize -> 403
+        self.client.force_login(self.guest_user)
+        payload = {
+            "questions": [
+                {"question_id": q1.id, "final_answer": "ja", "final_comment": "Agree"},
+                {"question_id": q2.id, "final_answer": "A", "final_comment": "Option A"}
+            ],
+            "final_response_thanks": "Thanks all"
+        }
+        response = self.client.post(
+            f'/api/vernehmlassungen/{v.id}/finalize',
+            data=json.dumps(payload),
+            content_type='application/json'
+        )
+        self.assertEqual(response.status_code, 403)
+
+        # Penholder finalizes -> 200
+        self.client.force_login(self.staff_user)
+        response = self.client.post(
+            f'/api/vernehmlassungen/{v.id}/finalize',
+            data=json.dumps(payload),
+            content_type='application/json'
+        )
+        self.assertEqual(response.status_code, 200)
+        
+        v.refresh_from_db()
+        self.assertEqual(v.status, Vernehmlassung.Statuses.COMPLETED)
+        self.assertEqual(v.final_response_thanks, "Thanks all")
+        
+        q1.refresh_from_db()
+        self.assertEqual(q1.final_answer, "ja")
+        self.assertEqual(q1.final_comment, "Agree")
+        
+        q2.refresh_from_db()
+        self.assertEqual(q2.final_answer, "A")
+        self.assertEqual(q2.final_comment, "Option A")
+
+    def test_create_permanent_user(self):
+        # Non-admin tries to create user -> 403
+        self.client.force_login(self.guest_user)
+        payload = {
+            "email": "new_user@example.com",
+            "first_name": "New",
+            "last_name": "User",
+            "role": "FRAKTION"
+        }
+        response = self.client.post(
+            '/api/auth/users/create',
+            data=json.dumps(payload),
+            content_type='application/json'
+        )
+        self.assertEqual(response.status_code, 403)
+
+        # Admin tries to create user -> 200
+        self.client.force_login(self.admin_user)
+        response = self.client.post(
+            '/api/auth/users/create',
+            data=json.dumps(payload),
+            content_type='application/json'
+        )
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data['email'], "new_user@example.com")
+        self.assertEqual(data['role'], "FRAKTION")
+        
+        # Verify user is created in database
+        from django.contrib.auth import get_user_model
+        User = get_user_model()
+        new_u = User.objects.get(email="new_user@example.com")
+        self.assertEqual(new_u.first_name, "New")
+        self.assertEqual(new_u.last_name, "User")
+        self.assertEqual(new_u.role, "FRAKTION")
+        self.assertTrue(new_u.is_approved)
+
+    def test_update_report_summary(self):
+        from .models import Vernehmlassung
+        v = Vernehmlassung.objects.create(
+            title="Report Consultation",
+            status=Vernehmlassung.Statuses.IN_PREPARATION,
+            penholder=self.staff_user
+        )
+        # Non-penholder tries to update report -> 403
+        self.client.force_login(self.guest_user)
+        response = self.client.put(
+            f'/api/vernehmlassungen/{v.id}/report',
+            data=json.dumps({"report_summary": "Bad summary"}),
+            content_type='application/json'
+        )
+        self.assertEqual(response.status_code, 403)
+
+        # Penholder updates report -> 200
+        self.client.force_login(self.staff_user)
+        response = self.client.put(
+            f'/api/vernehmlassungen/{v.id}/report',
+            data=json.dumps({"report_summary": "Good summary"}),
+            content_type='application/json'
+        )
+        self.assertEqual(response.status_code, 200)
+        v.refresh_from_db()
+        self.assertEqual(v.report_summary, "Good summary")
+
+    def test_update_vernehmlassung_ongoing_and_completed(self):
+        from .models import Vernehmlassung
+        v = Vernehmlassung.objects.create(
+            title="Ongoing Title",
+            status=Vernehmlassung.Statuses.ONGOING,
+            penholder=self.staff_user
+        )
+        # Penholder updates metadata of ongoing consultation -> 200
+        self.client.force_login(self.staff_user)
+        payload = {
+            "title": "New Ongoing Title",
+            "department": "Some Dept",
+            "start_date": "2026-07-01",
+            "end_date": "2026-07-31",
+            "groups": ["GL"]
+        }
+        response = self.client.put(
+            f'/api/vernehmlassungen/{v.id}',
+            data=json.dumps(payload),
+            content_type='application/json'
+        )
+        self.assertEqual(response.status_code, 200)
+        v.refresh_from_db()
+        self.assertEqual(v.title, "New Ongoing Title")
+
+        # Update report of ongoing consultation -> 200
+        response = self.client.put(
+            f'/api/vernehmlassungen/{v.id}/report',
+            data=json.dumps({"report_summary": "Ongoing report"}),
+            content_type='application/json'
+        )
+        self.assertEqual(response.status_code, 200)
+        v.refresh_from_db()
+        self.assertEqual(v.report_summary, "Ongoing report")
+
+
+
